@@ -1,0 +1,55 @@
+name: Deploy Tanx
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tanx-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy latest main to VPS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            set -eu
+
+            APP_DIR="$HOME/apps/tanx"
+            REPO_URL="git@github.com:${{ github.repository }}.git"
+
+            mkdir -p "$HOME/apps" "$HOME/.ssh"
+            touch "$HOME/.ssh/known_hosts"
+            ssh-keygen -F github.com -f "$HOME/.ssh/known_hosts" >/dev/null || ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts"
+
+            if [ ! -d "$APP_DIR/.git" ]; then
+              if [ -e "$APP_DIR" ]; then
+                echo "$APP_DIR exists but is not a git checkout"
+                exit 1
+              fi
+              git clone --branch main "$REPO_URL" "$APP_DIR"
+            fi
+
+            cd "$APP_DIR"
+            git fetch origin main
+            git checkout -B main origin/main
+            git reset --hard origin/main
+
+            if ! docker network inspect proxy-nw >/dev/null 2>&1; then
+              echo "Required external Docker network proxy-nw does not exist"
+              exit 1
+            fi
+
+            docker compose build --pull
+            docker compose up -d --force-recreate --remove-orphans --wait --wait-timeout 180
+            docker image prune -f

@@ -1,0 +1,49 @@
+services:
+  tanx-web:
+    build:
+      context: .
+      target: web
+      args:
+        NEXT_PUBLIC_GAME_SERVER_URL: ${NEXT_PUBLIC_GAME_SERVER_URL:-wss://games.tanx.pitans.co.uk}
+    container_name: tanx-web
+    restart: unless-stopped
+    expose:
+      - "3000"
+    networks:
+      - proxy-nw
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  tanx-game:
+    build:
+      context: .
+      target: game-server
+    container_name: tanx-game
+    restart: unless-stopped
+    expose:
+      - "2567"
+    networks:
+      - proxy-nw
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const s=require('node:net').connect(2567,'127.0.0.1');s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+networks:
+  proxy-nw:
+    name: proxy-nw
+    external: true

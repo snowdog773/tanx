@@ -18,13 +18,13 @@
     "colyseus.js": "^0.16.17",
     "next": "^15.5.7",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "tsx": "^4.20.3"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.7",
-    "tsx": "^4.20.3",
     "typescript": "^5.8.3"
   }
 }
