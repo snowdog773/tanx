@@ -51,6 +51,30 @@ test("cannon cooldown is server-owned and bullets damage other players", () => {
   assert.equal(bullets.size, 0);
 });
 
+test("a player is eliminated once at zero health and the killer is reported", () => {
+  const shooter = player(400, 300);
+  const target = player(450, 300);
+  target.speed = 2;
+  const players = new Map([["shooter", shooter], ["target", target]]);
+  const bullets = new Map<string, BulletState>();
+  const bullet = new BulletState();
+  bullet.x = 445;
+  bullet.y = 300;
+  bullet.speed = 1;
+  bullet.damage = 100;
+  bullet.ownerId = "shooter";
+  bullets.set("lethal-shot", bullet);
+  const eliminations: Array<[string, string]> = [];
+
+  stepSimulation(players, bullets, new Map(), 1000 / 60, () => 0.5, (victim, killer) => {
+    eliminations.push([victim, killer]);
+  });
+
+  assert.equal(target.health, 0);
+  assert.equal(target.speed, 0);
+  assert.deepEqual(eliminations, [["target", "shooter"]]);
+});
+
 test("machine gun has a finite magazine and server-side reload", () => {
   const tank = player();
   tank.turretAngle = 0;
