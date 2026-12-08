@@ -8,6 +8,7 @@ export class PlayerState extends Schema {
   @type("number") turretAngle = 0;
   @type("number") speed = 0;
   @type("number") health = 100;
+  @type("number") deathAnimationMs = 0;
   @type("string") color = "#39a852";
   @type("number") machineGunAmmo = 100;
   @type("number") machineGunReloadMs = 0;
@@ -26,7 +27,22 @@ export class BulletState extends Schema {
   @type("number") ageMs = 0;
 }
 
+export class ScoreState extends Schema {
+  @type("string") username = "";
+  @type("number") kills = 0;
+  @type("number") deaths = 0;
+}
+
 export class GameState extends Schema {
   @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
   @type({ map: BulletState }) bullets = new MapSchema<BulletState>();
+  @type({ map: ScoreState }) scores = new MapSchema<ScoreState>();
+  @type("string") phase = "lobby";
+  @type("string") adminSessionId = "";
+  @type("number") maxPlayers = 4;
+  @type("boolean") isPrivate = false;
+  @type("number") roundNumber = 0;
+  @type("number") roundTimeRemainingSeconds = 60;
+  @type("number") summaryTimeRemainingSeconds = 0;
+  @type("boolean") roundActive = false;
 }

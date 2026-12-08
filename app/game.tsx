@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Client, Room } from "colyseus.js";
 import type { GameState } from "../server/schema";
 import { ARENA_HEIGHT, ARENA_WIDTH, OBSTACLES } from "../shared/config";
+import { canStartMatch } from "../shared/lobbies";
+import { rankScores } from "../shared/round";
 
 type PlayerFrame = {
   id: string;
@@ -13,6 +15,7 @@ type PlayerFrame = {
   angle: number;
   turretAngle: number;
   health: number;
+  deathAnimationMs: number;
   color: string;
   machineGunAmmo: number;
   machineGunReloadMs: number;
@@ -29,6 +32,7 @@ type BulletFrame = {
 };
 
 type Frame = { time: number; players: PlayerFrame[]; bullets: BulletFrame[] };
+type ScoreFrame = { id: string; username: string; kills: number; deaths: number };
 
 const EMPTY_INPUT = { up: false, down: false, left: false, right: false };
 const INTERPOLATION_DELAY = 100;
@@ -51,6 +55,7 @@ function readFrame(state: GameState): Frame {
       angle: player.angle,
       turretAngle: player.turretAngle,
       health: player.health,
+      deathAnimationMs: player.deathAnimationMs,
       color: player.color,
       machineGunAmmo: player.machineGunAmmo,
       machineGunReloadMs: player.machineGunReloadMs,
@@ -107,6 +112,24 @@ function drawTank(
   player: PlayerFrame,
   isLocal: boolean,
 ) {
+  if (player.health <= 0) {
+    const progress = Math.max(0, Math.min(1, 1 - player.deathAnimationMs / 1500));
+    ctx.save();
+    ctx.globalAlpha = 1 - progress;
+    ctx.translate(player.x, player.y);
+    ctx.fillStyle = "#ffb347";
+    ctx.beginPath();
+    ctx.arc(0, 0, 8 + progress * 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#ff6048";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12 + progress * 38, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
   ctx.save();
   ctx.translate(player.x, player.y);
   ctx.rotate(player.angle);
@@ -178,13 +201,39 @@ function drawArena(ctx: CanvasRenderingContext2D, frame: Frame, localId: string)
   for (const player of frame.players) drawTank(ctx, player, player.id === localId);
 }
 
-export function Game({ username, onLeave }: { username: string; onLeave: () => void }) {
+type GameMode = "quick" | "private" | "invite";
+
+export function Game({
+  username,
+  mode,
+  roomId,
+  maxPlayers,
+  onLeave,
+}: {
+  username: string;
+  mode: GameMode;
+  roomId?: string;
+  maxPlayers?: number;
+  onLeave: () => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const roomRef = useRef<Room<GameState> | null>(null);
   const [status, setStatus] = useState("Connecting to the arena…");
   const [localId, setLocalId] = useState("");
   const [stats, setStats] = useState<PlayerFrame | null>(null);
   const [playerCount, setPlayerCount] = useState(0);
+  const [scores, setScores] = useState<ScoreFrame[]>([]);
+  const [roundNumber, setRoundNumber] = useState(0);
+  const [roundTimeRemainingSeconds, setRoundTimeRemainingSeconds] = useState(60);
+  const [summaryTimeRemainingSeconds, setSummaryTimeRemainingSeconds] = useState(0);
+  const [phase, setPhase] = useState("lobby");
+  const [adminSessionId, setAdminSessionId] = useState("");
+  const [isPrivate, setIsPrivate] = useState(mode !== "quick");
+  const [maxLobbyPlayers, setMaxLobbyPlayers] = useState(maxPlayers ?? 4);
+  const [lobbyPlayers, setLobbyPlayers] = useState<Array<{ id: string; username: string }>>([]);
+  const [shareLink, setShareLink] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
+  const [lobbyError, setLobbyError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -246,14 +295,27 @@ export function Game({ username, onLeave }: { username: string; onLeave: () => v
     async function connect() {
       try {
         const client = new Client(getServerAddress());
-        room = await client.joinOrCreate<GameState>("public", { username });
+        if (mode === "quick") {
+          room = await client.joinOrCreate<GameState>("public", { username });
+        } else if (mode === "private") {
+          room = await client.create<GameState>("private", { username, maxPlayers });
+        } else {
+          if (!roomId) throw new Error("This private lobby link is missing its room ID.");
+          room = await client.joinById<GameState>(roomId, { username });
+        }
         if (!active) {
           await room.leave();
           return;
         }
         roomRef.current = room;
         setLocalId(room.sessionId);
-        setStatus("In the match");
+        setStatus("Connected");
+        if (mode === "private" || mode === "invite") {
+          const invite = new URL(window.location.href);
+          invite.searchParams.set("lobby", room.roomId);
+          window.history.replaceState(null, "", invite);
+          setShareLink(invite.toString());
+        }
         room.onStateChange((state) => {
           if (!active) return;
           frames.push(readFrame(state));
@@ -267,12 +329,33 @@ export function Game({ username, onLeave }: { username: string; onLeave: () => v
             angle: own.angle,
             turretAngle: own.turretAngle,
             health: own.health,
+            deathAnimationMs: own.deathAnimationMs,
             color: own.color,
             machineGunAmmo: own.machineGunAmmo,
             machineGunReloadMs: own.machineGunReloadMs,
             cannonCooldownMs: own.cannonCooldownMs,
           } : null);
           setPlayerCount(state.players?.size ?? 0);
+          setScores(Array.from(state.scores?.entries() ?? []).map(([id, score]) => ({
+            id,
+            username: score.username,
+            kills: score.kills,
+            deaths: score.deaths,
+          })));
+          setRoundNumber(state.roundNumber);
+          setRoundTimeRemainingSeconds(state.roundTimeRemainingSeconds);
+          setSummaryTimeRemainingSeconds(state.summaryTimeRemainingSeconds);
+          setPhase(state.phase);
+          setAdminSessionId(state.adminSessionId);
+          setIsPrivate(state.isPrivate);
+          setMaxLobbyPlayers(state.maxPlayers);
+          setLobbyPlayers(Array.from(state.players?.entries() ?? []).map(([id, player]) => ({
+            id,
+            username: player.username,
+          })));
+        });
+        room.onMessage("lobby-error", (message: string) => {
+          if (active) setLobbyError(message);
         });
         room.onLeave(() => {
           if (active) setStatus("Disconnected from the match");
@@ -318,16 +401,30 @@ export function Game({ username, onLeave }: { username: string; onLeave: () => v
       roomRef.current = null;
       if (room) void room.leave();
     };
-  }, [username]);
+  }, [username, mode, roomId, maxPlayers]);
+
+  async function copyShareLink() {
+    try {
+      await navigator.clipboard.writeText(shareLink);
+      setCopyStatus("Link copied");
+    } catch {
+      setCopyStatus("Could not copy link");
+    }
+  }
 
   return (
     <main className="game-shell">
       <header className="game-header">
         <div>
-          <p className="eyebrow">PUBLIC MATCH · {playerCount} PLAYER{playerCount === 1 ? "" : "S"}</p>
+          <p className="eyebrow">{isPrivate ? "PRIVATE LOBBY" : "QUICK MATCH"} · {playerCount}/{maxLobbyPlayers} PLAYERS</p>
           <h1>Tanx</h1>
         </div>
         <div className="header-actions">
+          {phase !== "lobby" && <span className="round-timer">
+            {phase === "summary"
+              ? `ROUND ${roundNumber} · NEXT ${summaryTimeRemainingSeconds}s`
+              : `ROUND ${roundNumber} · ${roundTimeRemainingSeconds}s`}
+          </span>}
           <span className="connection-status">{status}</span>
           <button className="secondary-button" onClick={onLeave}>Leave match</button>
         </div>
@@ -340,11 +437,73 @@ export function Game({ username, onLeave }: { username: string; onLeave: () => v
           height={ARENA_HEIGHT}
           aria-label="Game arena. Move with WASD or arrow keys, aim with the mouse, left click to fire the cannon, right click for the machine gun."
         />
+        {phase === "lobby" ? (
+          <div className="lobby-panel" role="region" aria-labelledby="lobby-title">
+            <p className="eyebrow">{isPrivate ? "PRIVATE MATCH" : "QUICK MATCH"}</p>
+            <h2 id="lobby-title">Waiting in lobby</h2>
+            <p className="lobby-description">
+              {localId === adminSessionId
+                ? "You are the host. Start when at least two players are ready."
+                : "Waiting for the host to start the match."}
+            </p>
+            <ul className="lobby-roster">
+              {lobbyPlayers.map((player) => (
+                <li key={player.id}>
+                  <span>{player.username}{player.id === localId ? " (you)" : ""}</span>
+                  {player.id === adminSessionId && <strong>HOST</strong>}
+                </li>
+              ))}
+              {Array.from({ length: Math.max(0, maxLobbyPlayers - lobbyPlayers.length) }, (_, index) => (
+                <li className="open-slot" key={`open-${index}`}>Waiting for player...</li>
+              ))}
+            </ul>
+            {isPrivate && shareLink && (
+              <div className="share-link">
+                <button className="secondary-button" onClick={() => void copyShareLink()}>Copy invite link</button>
+                <span>{copyStatus || "Share this link to invite players."}</span>
+              </div>
+            )}
+            {localId === adminSessionId && (
+              <button
+                className="lobby-start"
+                disabled={!canStartMatch(lobbyPlayers.length)}
+                onClick={() => roomRef.current?.send("start-match")}
+              >
+                Start match
+              </button>
+            )}
+            {lobbyError && <p className="lobby-error" role="alert">{lobbyError}</p>}
+          </div>
+        ) : phase === "summary" ? (
+          <div className="round-summary" role="dialog" aria-labelledby="round-summary-title">
+            <p className="eyebrow">ROUND {roundNumber} COMPLETE</p>
+            <h2 id="round-summary-title">Round standings</h2>
+            <table>
+              <thead>
+                <tr><th>Rank</th><th>Player</th><th>Kills</th><th>Deaths</th></tr>
+              </thead>
+              <tbody>
+                {rankScores(scores.map(({ id, ...score }) => [id, score])).map((score) => (
+                  <tr key={score.id} className={score.id === localId ? "local-score" : undefined}>
+                    <td>{score.rank}</td><td>{score.username}{score.id === localId ? " (you)" : ""}</td>
+                    <td>{score.kills}</td><td>{score.deaths}</td>
+                  </tr>
+                ))}
+                {scores.length === 0 && <tr><td colSpan={4}>No players recorded this round.</td></tr>}
+              </tbody>
+            </table>
+            <p className="summary-countdown">Next round in {summaryTimeRemainingSeconds}s</p>
+          </div>
+        ) : phase === "playing" && stats?.health === 0 ? (
+          <div className="eliminated-banner" role="status">Your tank was destroyed. Respawning...</div>
+        ) : null}
       </section>
       <footer className="game-footer">
         <div className="player-readout">
           <strong>{username}</strong>
           {stats && <span>Health {stats.health}/100</span>}
+          <span>Kills {scores.find((score) => score.id === localId)?.kills ?? 0}</span>
+          <span>Deaths {scores.find((score) => score.id === localId)?.deaths ?? 0}</span>
         </div>
         <div className="weapon-readout">
           <span>Cannon <strong>{stats && stats.cannonCooldownMs > 0 ? `${(stats.cannonCooldownMs / 1000).toFixed(1)}s` : "Ready"}</strong></span>

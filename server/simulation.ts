@@ -97,6 +97,7 @@ export function stepSimulation(
   inputs: Map<string, PlayerInput>,
   elapsedMs: number,
   random: () => number = Math.random,
+  onPlayerKilled?: (victimId: string, killerId: string) => void,
 ) {
   const dt = Math.max(0, Math.min(50, elapsedMs));
 
@@ -161,8 +162,12 @@ export function stepSimulation(
           bullet.y >= player.y - TANK_HEIGHT / 2 &&
           bullet.y <= player.y + TANK_HEIGHT / 2
         ) {
+          const wasAlive = player.health > 0;
           player.health = Math.max(0, player.health - bullet.damage);
-          if (player.health === 0) player.speed = 0;
+          if (player.health === 0) {
+            player.speed = 0;
+            if (wasAlive) onPlayerKilled?.(playerId, bullet.ownerId);
+          }
           hitTank = true;
           break;
         }
