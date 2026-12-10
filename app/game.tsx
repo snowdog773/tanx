@@ -3,7 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Client, Room } from "colyseus.js";
 import type { GameState } from "../server/schema";
-import { ARENA_HEIGHT, ARENA_WIDTH, OBSTACLES } from "../shared/config";
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  OBSTACLES,
+  VIEWPORT_HEIGHT,
+  VIEWPORT_WIDTH,
+} from "../shared/config";
+import { getCameraOffset, screenToWorld } from "../shared/camera";
 import { canStartMatch } from "../shared/lobbies";
 import { rankScores } from "../shared/round";
 
@@ -168,37 +175,50 @@ function drawTank(
 }
 
 function drawArena(ctx: CanvasRenderingContext2D, frame: Frame, localId: string) {
+  const localPlayer = frame.players.find((player) => player.id === localId);
+  const camera = localPlayer
+    ? getCameraOffset(localPlayer.x, localPlayer.y)
+    : { x: 0, y: 0 };
   ctx.fillStyle = "#77846b";
-  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  ctx.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
   ctx.strokeStyle = "rgba(255,255,255,.07)";
   ctx.lineWidth = 1;
-  for (let x = 20; x < ARENA_WIDTH; x += 40) {
+  for (let x = Math.floor(camera.x / 40) * 40 + 20; x < camera.x + VIEWPORT_WIDTH; x += 40) {
     ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, ARENA_HEIGHT);
+    ctx.moveTo(x - camera.x, 0);
+    ctx.lineTo(x - camera.x, VIEWPORT_HEIGHT);
     ctx.stroke();
   }
-  for (let y = 20; y < ARENA_HEIGHT; y += 40) {
+  for (let y = Math.floor(camera.y / 40) * 40 + 20; y < camera.y + VIEWPORT_HEIGHT; y += 40) {
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(ARENA_WIDTH, y);
+    ctx.moveTo(0, y - camera.y);
+    ctx.lineTo(VIEWPORT_WIDTH, y - camera.y);
     ctx.stroke();
   }
+  ctx.strokeStyle = "#c5eb62";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-camera.x, -camera.y, ARENA_WIDTH, ARENA_HEIGHT);
   for (const obstacle of OBSTACLES) {
     ctx.fillStyle = "#473d2d";
-    ctx.fillRect(obstacle.x, obstacle.y, obstacle.width, obstacle.height);
+    ctx.fillRect(obstacle.x - camera.x, obstacle.y - camera.y, obstacle.width, obstacle.height);
     ctx.fillStyle = "#68563b";
-    ctx.fillRect(obstacle.x + 5, obstacle.y + 5, obstacle.width - 10, obstacle.height - 10);
+    ctx.fillRect(obstacle.x - camera.x + 5, obstacle.y - camera.y + 5, obstacle.width - 10, obstacle.height - 10);
   }
   for (const bullet of frame.bullets) {
     ctx.save();
-    ctx.translate(bullet.x, bullet.y);
+    ctx.translate(bullet.x - camera.x, bullet.y - camera.y);
     ctx.rotate(bullet.angle);
     ctx.fillStyle = bullet.weapon === "cannon" ? "#ff674d" : "#fff3c4";
     ctx.fillRect(-bullet.size / 2, -bullet.size / 4, bullet.size, bullet.size / 2);
     ctx.restore();
   }
-  for (const player of frame.players) drawTank(ctx, player, player.id === localId);
+  for (const player of frame.players) {
+    drawTank(ctx, {
+      ...player,
+      x: player.x - camera.x,
+      y: player.y - camera.y,
+    }, player.id === localId);
+  }
 }
 
 type GameMode = "quick" | "private" | "invite";
@@ -244,8 +264,8 @@ export function Game({
     if (!ctx) return;
 
     let frames: Frame[] = [];
-    let mouseX = ARENA_WIDTH / 2;
-    let mouseY = ARENA_HEIGHT / 2;
+    let mouseX = VIEWPORT_WIDTH / 2;
+    let mouseY = VIEWPORT_HEIGHT / 2;
     let firing = false;
     let animationId = 0;
     let inputInterval: ReturnType<typeof setInterval> | undefined;
@@ -266,8 +286,8 @@ export function Game({
     };
     const updatePointer = (event: MouseEvent) => {
       const bounds = canvas.getBoundingClientRect();
-      mouseX = ((event.clientX - bounds.left) / bounds.width) * ARENA_WIDTH;
-      mouseY = ((event.clientY - bounds.top) / bounds.height) * ARENA_HEIGHT;
+      mouseX = ((event.clientX - bounds.left) / bounds.width) * VIEWPORT_WIDTH;
+      mouseY = ((event.clientY - bounds.top) / bounds.height) * VIEWPORT_HEIGHT;
     };
     const mouseDown = (event: MouseEvent) => {
       if (!room) return;
@@ -366,7 +386,9 @@ export function Game({
         inputInterval = setInterval(() => {
           if (!room) return;
           const self = room.state.players?.get(room.sessionId);
-          const aimAngle = self ? Math.atan2(mouseY - self.y, mouseX - self.x) : 0;
+          const camera = self ? getCameraOffset(self.x, self.y) : { x: 0, y: 0 };
+          const pointer = screenToWorld(mouseX, mouseY, camera);
+          const aimAngle = self ? Math.atan2(pointer.y - self.y, pointer.x - self.x) : 0;
           room.send("input", { ...keys, aimAngle, machineGun: firing });
         }, 50);
       } catch (error) {
@@ -380,7 +402,7 @@ export function Game({
         drawArena(ctx!, frame, room?.sessionId ?? "");
       } else {
         ctx!.fillStyle = "#77846b";
-        ctx!.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+        ctx!.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
       }
       animationId = requestAnimationFrame(render);
     }
@@ -433,8 +455,8 @@ export function Game({
         <canvas
           ref={canvasRef}
           id="gameCanvas"
-          width={ARENA_WIDTH}
-          height={ARENA_HEIGHT}
+          width={VIEWPORT_WIDTH}
+          height={VIEWPORT_HEIGHT}
           aria-label="Game arena. Move with WASD or arrow keys, aim with the mouse, left click to fire the cannon, right click for the machine gun."
         />
         {phase === "lobby" ? (

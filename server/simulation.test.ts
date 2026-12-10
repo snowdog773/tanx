@@ -38,6 +38,18 @@ test("movement uses the established acceleration and stops at arena obstacles", 
   assert.equal(tank.x, 100);
 });
 
+test("movement is blocked by obstacles across the expanded arena", () => {
+  const tank = player(879, 620);
+  tank.angle = 0;
+  tank.speed = 5;
+  const players = new Map([["p1", tank]]);
+
+  stepSimulation(players, new Map(), new Map(), 1000 / 60);
+
+  assert.equal(tank.x, 879);
+  assert.ok(tank.x < 900);
+});
+
 test("cannon cooldown is server-owned and bullets damage other players", () => {
   const shooter = player(400, 300);
   const target = player(450, 300);
