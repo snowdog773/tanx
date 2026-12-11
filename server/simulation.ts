@@ -32,6 +32,8 @@ export const EMPTY_PLAYER_INPUT: PlayerInput = {
   machineGun: false,
 };
 
+const NOMINAL_FRAME_MS = 1000 / 60;
+
 export function sanitizeInput(value: unknown): PlayerInput | null {
   if (!value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
@@ -100,83 +102,91 @@ export function stepSimulation(
   onPlayerKilled?: (victimId: string, killerId: string) => void,
 ) {
   const dt = Math.max(0, Math.min(50, elapsedMs));
+  if (dt === 0) return;
 
-  for (const [id, player] of players) {
-    if (player.health <= 0) continue;
-    const input = inputs.get(id) ?? EMPTY_PLAYER_INPUT;
+  const stepCount = Math.ceil(dt / NOMINAL_FRAME_MS);
+  const stepMs = dt / stepCount;
+  const frameScale = stepMs / NOMINAL_FRAME_MS;
 
-    if (input.up && player.speed < 5) player.speed = Math.min(5, player.speed + 0.1);
-    else if (input.down && player.speed > -5) player.speed = Math.max(-5, player.speed - 0.1);
-    else if (player.speed > 0) player.speed = Math.max(0, player.speed - 0.2);
-    else if (player.speed < 0) player.speed = Math.min(0, player.speed + 0.2);
+  for (let step = 0; step < stepCount; step += 1) {
+    for (const [id, player] of players) {
+      if (player.health <= 0) continue;
+      const input = inputs.get(id) ?? EMPTY_PLAYER_INPUT;
 
-    let nextX = player.x + Math.cos(player.angle) * player.speed;
-    let nextY = player.y + Math.sin(player.angle) * player.speed;
-    nextX = Math.max(TANK_WIDTH / 2, Math.min(ARENA_WIDTH - TANK_WIDTH / 2, nextX));
-    nextY = Math.max(TANK_HEIGHT / 2, Math.min(ARENA_HEIGHT - TANK_HEIGHT / 2, nextY));
-    if (!collidesWithObstacle(nextX, nextY)) {
-      player.x = nextX;
-      player.y = nextY;
-    }
+      if (input.up && player.speed < 5) player.speed = Math.min(5, player.speed + 0.1 * frameScale);
+      else if (input.down && player.speed > -5) player.speed = Math.max(-5, player.speed - 0.1 * frameScale);
+      else if (player.speed > 0) player.speed = Math.max(0, player.speed - 0.2 * frameScale);
+      else if (player.speed < 0) player.speed = Math.min(0, player.speed + 0.2 * frameScale);
 
-    if (input.left) player.angle -= 0.05;
-    if (input.right) player.angle += 0.05;
-    const difference = wrapAngle(input.aimAngle - player.turretAngle);
-    if (Math.abs(difference) > 0.05) player.turretAngle += Math.sign(difference) * 0.05;
-    else player.turretAngle = input.aimAngle;
-
-    player.cannonCooldownMs = Math.max(0, player.cannonCooldownMs - dt);
-    if (player.machineGunReloadMs > 0) {
-      player.machineGunReloadMs = Math.max(0, player.machineGunReloadMs - dt);
-      if (player.machineGunReloadMs === 0) player.machineGunAmmo = MACHINE_GUN_CAPACITY;
-    }
-
-    if (input.machineGun && player.machineGunReloadMs === 0) {
-      player.machineGunFireCooldownMs = Math.max(0, player.machineGunFireCooldownMs - dt);
-      if (player.machineGunFireCooldownMs === 0 && player.machineGunAmmo > 0) {
-        bullets.set(crypto.randomUUID(), createBullet(id, player, "machine-gun", random));
-        player.machineGunAmmo -= 1;
-        player.machineGunFireCooldownMs = 50;
-        if (player.machineGunAmmo === 0) player.machineGunReloadMs = 1000;
+      let nextX = player.x + Math.cos(player.angle) * player.speed * frameScale;
+      let nextY = player.y + Math.sin(player.angle) * player.speed * frameScale;
+      nextX = Math.max(TANK_WIDTH / 2, Math.min(ARENA_WIDTH - TANK_WIDTH / 2, nextX));
+      nextY = Math.max(TANK_HEIGHT / 2, Math.min(ARENA_HEIGHT - TANK_HEIGHT / 2, nextY));
+      if (!collidesWithObstacle(nextX, nextY)) {
+        player.x = nextX;
+        player.y = nextY;
       }
-    }
-  }
 
-  resolveTankCollisions(players);
+      if (input.left) player.angle -= 0.05 * frameScale;
+      if (input.right) player.angle += 0.05 * frameScale;
+      const difference = wrapAngle(input.aimAngle - player.turretAngle);
+      const turretTurn = 0.05 * frameScale;
+      if (Math.abs(difference) > turretTurn) player.turretAngle += Math.sign(difference) * turretTurn;
+      else player.turretAngle = input.aimAngle;
 
-  for (const [id, bullet] of bullets) {
-    bullet.x += Math.cos(bullet.angle) * bullet.speed;
-    bullet.y += Math.sin(bullet.angle) * bullet.speed;
-    bullet.ageMs += dt;
-    const hitObstacle = OBSTACLES.some((obstacle) =>
-      bullet.x >= obstacle.x && bullet.x <= obstacle.x + obstacle.width &&
-      bullet.y >= obstacle.y && bullet.y <= obstacle.y + obstacle.height
-    );
-    let hitTank = false;
-    if (!hitObstacle) {
-      for (const [playerId, player] of players) {
-        if (playerId === bullet.ownerId || player.health <= 0) continue;
-        if (
-          bullet.x >= player.x - TANK_WIDTH / 2 &&
-          bullet.x <= player.x + TANK_WIDTH / 2 &&
-          bullet.y >= player.y - TANK_HEIGHT / 2 &&
-          bullet.y <= player.y + TANK_HEIGHT / 2
-        ) {
-          const wasAlive = player.health > 0;
-          player.health = Math.max(0, player.health - bullet.damage);
-          if (player.health === 0) {
-            player.speed = 0;
-            if (wasAlive) onPlayerKilled?.(playerId, bullet.ownerId);
-          }
-          hitTank = true;
-          break;
+      player.cannonCooldownMs = Math.max(0, player.cannonCooldownMs - stepMs);
+      if (player.machineGunReloadMs > 0) {
+        player.machineGunReloadMs = Math.max(0, player.machineGunReloadMs - stepMs);
+        if (player.machineGunReloadMs === 0) player.machineGunAmmo = MACHINE_GUN_CAPACITY;
+      }
+
+      if (input.machineGun && player.machineGunReloadMs === 0) {
+        player.machineGunFireCooldownMs = Math.max(0, player.machineGunFireCooldownMs - stepMs);
+        if (player.machineGunFireCooldownMs === 0 && player.machineGunAmmo > 0) {
+          bullets.set(crypto.randomUUID(), createBullet(id, player, "machine-gun", random));
+          player.machineGunAmmo -= 1;
+          player.machineGunFireCooldownMs = 50;
+          if (player.machineGunAmmo === 0) player.machineGunReloadMs = 1000;
         }
       }
     }
-    if (
-      hitObstacle || hitTank || bullet.ageMs > 5000 ||
-      bullet.x < 0 || bullet.x > ARENA_WIDTH || bullet.y < 0 || bullet.y > ARENA_HEIGHT
-    ) bullets.delete(id);
+
+    resolveTankCollisions(players);
+
+    for (const [id, bullet] of bullets) {
+      bullet.x += Math.cos(bullet.angle) * bullet.speed * frameScale;
+      bullet.y += Math.sin(bullet.angle) * bullet.speed * frameScale;
+      bullet.ageMs += stepMs;
+      const hitObstacle = OBSTACLES.some((obstacle) =>
+        bullet.x >= obstacle.x && bullet.x <= obstacle.x + obstacle.width &&
+        bullet.y >= obstacle.y && bullet.y <= obstacle.y + obstacle.height
+      );
+      let hitTank = false;
+      if (!hitObstacle) {
+        for (const [playerId, player] of players) {
+          if (playerId === bullet.ownerId || player.health <= 0) continue;
+          if (
+            bullet.x >= player.x - TANK_WIDTH / 2 &&
+            bullet.x <= player.x + TANK_WIDTH / 2 &&
+            bullet.y >= player.y - TANK_HEIGHT / 2 &&
+            bullet.y <= player.y + TANK_HEIGHT / 2
+          ) {
+            const wasAlive = player.health > 0;
+            player.health = Math.max(0, player.health - bullet.damage);
+            if (player.health === 0) {
+              player.speed = 0;
+              if (wasAlive) onPlayerKilled?.(playerId, bullet.ownerId);
+            }
+            hitTank = true;
+            break;
+          }
+        }
+      }
+      if (
+        hitObstacle || hitTank || bullet.ageMs > 5000 ||
+        bullet.x < 0 || bullet.x > ARENA_WIDTH || bullet.y < 0 || bullet.y > ARENA_HEIGHT
+      ) bullets.delete(id);
+    }
   }
 }
 

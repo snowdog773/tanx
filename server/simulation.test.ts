@@ -38,6 +38,43 @@ test("movement uses the established acceleration and stops at arena obstacles", 
   assert.equal(tank.x, 100);
 });
 
+test("movement and projectiles stay consistent across different update intervals", () => {
+  function simulate(updateMs: number, updateCount: number) {
+    const tank = player(500, 200);
+    const players = new Map([["p1", tank]]);
+    const inputs = new Map([["p1", {
+      ...EMPTY_PLAYER_INPUT,
+      up: true,
+      right: true,
+      aimAngle: Math.PI / 2,
+    }]]);
+    const bullet = new BulletState();
+    bullet.x = 200;
+    bullet.y = 1000;
+    bullet.speed = 10;
+    bullet.ownerId = "p2";
+    const bullets = new Map([["b1", bullet]]);
+
+    for (let i = 0; i < updateCount; i += 1) {
+      stepSimulation(players, bullets, inputs, updateMs);
+    }
+
+    return { tank, bullet };
+  }
+
+  const sixtyHz = simulate(1000 / 60, 60);
+  const thirtyHz = simulate(1000 / 30, 30);
+  const closeTo = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-8);
+
+  closeTo(thirtyHz.tank.x, sixtyHz.tank.x);
+  closeTo(thirtyHz.tank.y, sixtyHz.tank.y);
+  closeTo(thirtyHz.tank.speed, sixtyHz.tank.speed);
+  closeTo(thirtyHz.tank.angle, sixtyHz.tank.angle);
+  closeTo(thirtyHz.tank.turretAngle, sixtyHz.tank.turretAngle);
+  closeTo(thirtyHz.bullet.x, sixtyHz.bullet.x);
+  closeTo(thirtyHz.bullet.ageMs, sixtyHz.bullet.ageMs);
+});
+
 test("movement is blocked by obstacles across the expanded arena", () => {
   const tank = player(879, 620);
   tank.angle = 0;
