@@ -114,67 +114,232 @@ function interpolateFrames(frames: Frame[], time: number): Frame {
   return { time, players, bullets };
 }
 
-function drawTank(
+function roundedRectPath(
   ctx: CanvasRenderingContext2D,
-  player: PlayerFrame,
-  isLocal: boolean,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
 ) {
+  const corner = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + corner, y);
+  ctx.arcTo(x + width, y, x + width, y + height, corner);
+  ctx.arcTo(x + width, y + height, x, y + height, corner);
+  ctx.arcTo(x, y + height, x, y, corner);
+  ctx.arcTo(x, y, x + width, y, corner);
+  ctx.closePath();
+}
+
+function rotatedHullPath(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number) {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const corners = [[-19, -14], [19, -14], [19, 14], [-19, 14]] as const;
+  ctx.beginPath();
+  corners.forEach(([localX, localY], index) => {
+    const worldX = x + localX * cos - localY * sin;
+    const worldY = y + localX * sin + localY * cos;
+    if (index === 0) ctx.moveTo(worldX, worldY);
+    else ctx.lineTo(worldX, worldY);
+  });
+  ctx.closePath();
+}
+
+function drawDirectionalHullShading(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  color: string,
+) {
+  ctx.save();
+  rotatedHullPath(ctx, x, y, angle);
+  ctx.clip();
+  const light = ctx.createLinearGradient(x - 24, y - 22, x + 24, y + 22);
+  light.addColorStop(0, "rgba(255,255,255,.42)");
+  light.addColorStop(0.38, "rgba(255,255,255,.08)");
+  light.addColorStop(1, "rgba(0,0,0,.4)");
+  ctx.fillStyle = light;
+  ctx.fillRect(x - 32, y - 32, 64, 64);
+  const colorWash = ctx.createLinearGradient(x - 18, y - 18, x + 18, y + 18);
+  colorWash.addColorStop(0, `${color}00`);
+  colorWash.addColorStop(1, "rgba(8,14,9,.2)");
+  ctx.fillStyle = colorWash;
+  ctx.fillRect(x - 24, y - 24, 48, 48);
+  ctx.restore();
+}
+
+function drawDirectionalTurretShading(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.clip();
+  const light = ctx.createRadialGradient(x - 5, y - 6, 1, x, y, 13);
+  light.addColorStop(0, "rgba(255,255,255,.58)");
+  light.addColorStop(0.45, `${color}00`);
+  light.addColorStop(1, "rgba(0,0,0,.42)");
+  ctx.fillStyle = light;
+  ctx.fillRect(x - 12, y - 12, 24, 24);
+  ctx.restore();
+}
+
+function drawTank(ctx: CanvasRenderingContext2D, player: PlayerFrame, isLocal: boolean) {
   if (player.health <= 0) {
     const progress = Math.max(0, Math.min(1, 1 - player.deathAnimationMs / 1500));
     ctx.save();
     ctx.globalAlpha = 1 - progress;
-    ctx.translate(player.x, player.y);
     ctx.fillStyle = "#ffb347";
     ctx.beginPath();
-    ctx.arc(0, 0, 8 + progress * 30, 0, Math.PI * 2);
+    ctx.arc(player.x, player.y, 8 + progress * 30, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = "#ff6048";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(0, 0, 12 + progress * 38, 0, Math.PI * 2);
+    ctx.arc(player.x, player.y, 12 + progress * 38, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
     return;
   }
 
+  const shadow = ctx.createRadialGradient(player.x + 7, player.y + 9, 2, player.x + 7, player.y + 9, 30);
+  shadow.addColorStop(0, "rgba(8,13,9,.42)");
+  shadow.addColorStop(1, "rgba(8,13,9,0)");
+  ctx.fillStyle = shadow;
+  ctx.beginPath();
+  ctx.ellipse(player.x + 7, player.y + 9, 30, 21, 0, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.save();
   ctx.translate(player.x, player.y);
   ctx.rotate(player.angle);
-  ctx.fillStyle = "#101820";
-  ctx.fillRect(-26, -15, 5, 30);
-  ctx.fillRect(21, -15, 5, 30);
+
+  ctx.fillStyle = "#252e25";
+  for (const trackY of [-17, 7]) {
+    roundedRectPath(ctx, -24, trackY, 48, 10, 4);
+    ctx.fill();
+    ctx.strokeStyle = "#111710";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(207,218,191,.4)";
+  ctx.lineWidth = 1;
+  for (let treadX = -19; treadX <= 19; treadX += 6) {
+    ctx.beginPath();
+    ctx.moveTo(treadX, -16);
+    ctx.lineTo(treadX, -9);
+    ctx.moveTo(treadX, 8);
+    ctx.lineTo(treadX, 15);
+    ctx.stroke();
+  }
+
+  roundedRectPath(ctx, -19, -14, 38, 28, 6);
   ctx.fillStyle = player.color;
-  ctx.fillRect(-20, -12, 40, 24);
-  ctx.fillStyle = "#d7e5d4";
-  ctx.fillRect(-18, -3, 35, 5);
-  ctx.fillStyle = player.color;
-  ctx.beginPath();
-  ctx.arc(0, 0, 13, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = "#17221a";
+  ctx.strokeStyle = "#172118";
   ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.rotate(player.turretAngle - player.angle);
-  ctx.strokeStyle = "#142018";
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(32, 0);
-  ctx.stroke();
   ctx.restore();
+
+  drawDirectionalHullShading(ctx, player.x, player.y, player.angle, player.color);
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(player.angle);
+  roundedRectPath(ctx, -13, -9, 25, 16, 4);
+  ctx.fillStyle = "rgba(19,31,21,.28)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(235,244,222,.28)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,.16)";
+  ctx.beginPath();
+  ctx.moveTo(11, -12);
+  ctx.lineTo(17, -8);
+  ctx.lineTo(17, 7);
+  ctx.lineTo(11, 11);
+  ctx.fill();
+  ctx.restore();
+
+  const turretShadow = ctx.createRadialGradient(player.x + 4, player.y + 5, 1, player.x + 4, player.y + 5, 15);
+  turretShadow.addColorStop(0, "rgba(6,11,7,.38)");
+  turretShadow.addColorStop(1, "rgba(6,11,7,0)");
+  ctx.fillStyle = turretShadow;
+  ctx.beginPath();
+  ctx.ellipse(player.x + 4, player.y + 5, 15, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(player.turretAngle);
+  roundedRectPath(ctx, 1, -5, 35, 10, 3);
+  ctx.fillStyle = "#151d18";
+  ctx.fill();
+  roundedRectPath(ctx, 3, -3, 30, 6, 2);
+  ctx.fillStyle = "#59675a";
+  ctx.fill();
+  roundedRectPath(ctx, 29, -5, 7, 10, 2);
+  ctx.fillStyle = "#1a231c";
+  ctx.fill();
+  ctx.restore();
+
+  ctx.fillStyle = "#142017";
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = player.color;
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  drawDirectionalTurretShading(ctx, player.x, player.y, player.color);
+  ctx.strokeStyle = "#172118";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, 10, 0, Math.PI * 2);
+  ctx.stroke();
 
   const label = `${player.username}${isLocal ? " (you)" : ""}`;
   ctx.font = "13px Arial, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillStyle = "#102018";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(8,14,10,.88)";
+  ctx.strokeText(label, player.x, player.y - 36);
+  ctx.fillStyle = "#edf2e8";
   ctx.fillText(label, player.x, player.y - 36);
   ctx.fillStyle = "#152019";
-  ctx.fillRect(player.x - 21, player.y - 29, 42, 5);
-  ctx.fillStyle = player.health > 30 ? "#7ed957" : "#f05b50";
-  ctx.fillRect(player.x - 21, player.y - 29, 42 * Math.max(0, player.health) / 100, 5);
+  ctx.fillRect(player.x - 22, player.y - 29, 44, 6);
+  ctx.fillStyle = player.health > 30 ? "#8de35e" : "#ff6055";
+  ctx.fillRect(player.x - 21, player.y - 28, 42 * Math.max(0, player.health) / 100, 4);
 }
 
-function drawArena(ctx: CanvasRenderingContext2D, frame: Frame, localId: string) {
+function drawTarget(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const direction of [-1, 1]) {
+    ctx.moveTo(direction * 5, 0);
+    ctx.lineTo(direction * 13, 0);
+    ctx.moveTo(0, direction * 5);
+    ctx.lineTo(0, direction * 13);
+  }
+  ctx.strokeStyle = "rgba(7,12,9,.95)";
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = "#fff9db";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffdc57";
+  ctx.fill();
+  ctx.strokeStyle = "#101710";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawArena(ctx: CanvasRenderingContext2D, frame: Frame, localId: string, pointer: { x: number; y: number } | null) {
   const localPlayer = frame.players.find((player) => player.id === localId);
   const camera = localPlayer
     ? getCameraOffset(localPlayer.x, localPlayer.y)
@@ -219,6 +384,7 @@ function drawArena(ctx: CanvasRenderingContext2D, frame: Frame, localId: string)
       y: player.y - camera.y,
     }, player.id === localId);
   }
+  if (pointer) drawTarget(ctx, pointer.x, pointer.y);
 }
 
 type GameMode = "quick" | "private" | "invite";
@@ -262,10 +428,12 @@ export function Game({
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const drawingContext = ctx;
 
     let frames: Frame[] = [];
     let mouseX = VIEWPORT_WIDTH / 2;
     let mouseY = VIEWPORT_HEIGHT / 2;
+    let pointerInside = false;
     let firing = false;
     let animationId = 0;
     let inputInterval: ReturnType<typeof setInterval> | undefined;
@@ -288,6 +456,10 @@ export function Game({
       const bounds = canvas.getBoundingClientRect();
       mouseX = ((event.clientX - bounds.left) / bounds.width) * VIEWPORT_WIDTH;
       mouseY = ((event.clientY - bounds.top) / bounds.height) * VIEWPORT_HEIGHT;
+      pointerInside = true;
+    };
+    const pointerLeave = () => {
+      pointerInside = false;
     };
     const mouseDown = (event: MouseEvent) => {
       if (!room) return;
@@ -308,6 +480,7 @@ export function Game({
     window.addEventListener("keyup", keyUp);
     window.addEventListener("blur", blur);
     canvas.addEventListener("mousemove", updatePointer);
+    canvas.addEventListener("mouseleave", pointerLeave);
     canvas.addEventListener("mousedown", mouseDown);
     window.addEventListener("mouseup", mouseUp);
     canvas.addEventListener("contextmenu", contextMenu);
@@ -397,13 +570,10 @@ export function Game({
     }
 
     function render() {
-      if (frames.length) {
-        const frame = interpolateFrames(frames, performance.now() - INTERPOLATION_DELAY);
-        drawArena(ctx!, frame, room?.sessionId ?? "");
-      } else {
-        ctx!.fillStyle = "#77846b";
-        ctx!.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
-      }
+      const frame: Frame = frames.length
+        ? interpolateFrames(frames, performance.now() - INTERPOLATION_DELAY)
+        : { time: performance.now(), players: [], bullets: [] };
+      drawArena(drawingContext, frame, room?.sessionId ?? "", pointerInside ? { x: mouseX, y: mouseY } : null);
       animationId = requestAnimationFrame(render);
     }
 
@@ -417,6 +587,7 @@ export function Game({
       window.removeEventListener("keyup", keyUp);
       window.removeEventListener("blur", blur);
       canvas.removeEventListener("mousemove", updatePointer);
+      canvas.removeEventListener("mouseleave", pointerLeave);
       canvas.removeEventListener("mousedown", mouseDown);
       window.removeEventListener("mouseup", mouseUp);
       canvas.removeEventListener("contextmenu", contextMenu);

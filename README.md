@@ -65,7 +65,7 @@ Changing the WebSocket domain requires rebuilding the web image with `NEXT_PUBLI
 - **Left click** to fire the cannon
 - **Right click** to hold the machine gun
 
-Movement, aiming, collision, ammunition, reloads, projectiles, and damage are simulated by the Colyseus server. The browser sends control input and renders interpolated server state.
+Movement, aiming, collision, ammunition, reloads, projectiles, and damage are simulated by the Colyseus server. The browser interpolates server state and draws the arena on a 2D canvas with fixed-direction lighting and shadows; gameplay remains server-authoritative.
 
 The arena is 2400×1600 world units, viewed through a scrolling 1000×600 viewport that follows your tank. It includes obstacles throughout the map. Rounds last 60 seconds after the host starts. Tanks that reach zero health play a brief explosion and respawn at a random safe position with full health. At the end of each round, standings are shown in order of kills, with fewer deaths breaking ties; the next round starts after a 10-second summary.
 

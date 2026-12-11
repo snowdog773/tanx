@@ -13,20 +13,9 @@ import {
   ROUND_SUMMARY_DURATION_MS,
   remainingSeconds,
 } from "../shared/round";
-import { chooseRespawnPosition } from "./respawn";
+import { chooseInitialSpawnPosition, chooseRespawnPosition } from "./respawn";
 import { GameState, PlayerState, ScoreState } from "./schema";
 import { EMPTY_PLAYER_INPUT, fireCannon, sanitizeInput, stepSimulation, type PlayerInput } from "./simulation";
-
-const SPAWNS = [
-  [500, 300],
-  [440, 300],
-  [560, 300],
-  [500, 240],
-  [500, 360],
-  [440, 240],
-  [560, 360],
-  [380, 300],
-] as const;
 
 const RESPAWN_DELAY_MS = 1500;
 
@@ -114,11 +103,11 @@ class MatchRoom extends Room<GameState> {
       return;
     }
 
-    const spawn = SPAWNS[this.state.players.size % SPAWNS.length];
+    const spawn = chooseInitialSpawnPosition(this.state.players.values());
     const player = new PlayerState();
     player.username = username;
-    player.x = spawn[0];
-    player.y = spawn[1];
+    player.x = spawn.x;
+    player.y = spawn.y;
     player.color = PLAYER_COLORS[this.state.players.size % PLAYER_COLORS.length];
     player.machineGunAmmo = 100;
     player.machineGunFireCooldownMs = 0;
@@ -166,11 +155,11 @@ class MatchRoom extends Room<GameState> {
     this.summaryTimeRemainingMs = 0;
     state.scores.clear();
     state.bullets.clear();
-    let playerIndex = 0;
+    for (const player of state.players.values()) player.health = 0;
     for (const [id, player] of state.players) {
-      const spawn = SPAWNS[playerIndex % SPAWNS.length];
-      player.x = spawn[0];
-      player.y = spawn[1];
+      const spawn = chooseInitialSpawnPosition(state.players.values());
+      player.x = spawn.x;
+      player.y = spawn.y;
       player.angle = 0;
       player.turretAngle = 0;
       player.speed = 0;
@@ -184,7 +173,6 @@ class MatchRoom extends Room<GameState> {
       score.username = player.username;
       state.scores.set(id, score);
       this.inputs.set(id, { ...EMPTY_PLAYER_INPUT });
-      playerIndex += 1;
     }
   }
 
